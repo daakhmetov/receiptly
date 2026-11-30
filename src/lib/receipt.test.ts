@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyRules, learnRules, reconcile, ruleKey, receiptFromScan } from "./receipt.ts";
+import { applyRules, learnRules, reconcile, repairScan, ruleKey, receiptFromScan, scanGap } from "./receipt.ts";
 import { parseScan } from "./scan.ts";
 import { SAMPLES, sampleScan, sampleTotal } from "./samples.ts";
 
@@ -66,4 +66,35 @@ test("sample receipts are internally consistent", () => {
     assert.ok(reconcile(r).ok, s.id);
     assert.equal(r.printedTotal, sampleTotal(s));
   }
+});
+
+test("repairScan fixes a line total that lost its thousands digit", () => {
+  const scan = parseScan({
+    isReceipt: true,
+    store: "Береке",
+    date: "29.11.2026",
+    items: [
+      { name: "Молоко", nameEn: "Milk", qty: 2, unitPrice: 649, price: 1298, category: "dairy" },
+      { name: "Яйцо", nameEn: "Eggs", qty: 1, unitPrice: "1 190,00", price: 190, category: "dairy" },
+      { name: "Бананы", nameEn: "Bananas", qty: 1.102, unitPrice: 990, price: 91, category: "produce" },
+      { name: "Шоколад", nameEn: "Chocolate", qty: 2, unitPrice: 650, discount: 200, price: 1100, category: "snacks" },
+    ],
+    total: 4679,
+  })!;
+  assert.equal(scanGap(scan), 2000);
+  const { scan: fixed, fixed: n } = repairScan(scan);
+  assert.equal(n, 2);
+  assert.deepEqual(fixed.items.map((i) => i.price), [1298, 1190, 1091, 1100]);
+  assert.equal(scanGap(fixed), 0);
+});
+
+test("repairScan leaves lines alone when the fix wouldn't match the total", () => {
+  const scan = parseScan({
+    isReceipt: true,
+    store: "X",
+    items: [{ name: "Promo", nameEn: "Promo", qty: 1, unitPrice: 1000, price: 800, category: "other" }],
+    total: 800,
+  })!;
+  assert.equal(repairScan(scan).fixed, 0);
+  assert.equal(repairScan(scan).scan.items[0].price, 800);
 });

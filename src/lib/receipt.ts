@@ -70,7 +70,14 @@ export function receiptFromScan(
   scan: ScanResult,
   opts: { rules: Record<string, CategoryId>; fallbackDate: string; source: Receipt["source"]; thumb?: string },
 ): Receipt {
-  const items: Item[] = scan.items.map((i) => ({ id: uid(), ...i, price: round2(i.price) }));
+  const items: Item[] = scan.items.map((i) => ({
+    id: uid(),
+    name: i.name,
+    nameEn: i.nameEn,
+    qty: i.qty,
+    price: round2(i.price),
+    category: i.category,
+  }));
   return {
     id: uid(),
     store: scan.store,
@@ -82,4 +89,38 @@ export function receiptFromScan(
     source: opts.source,
     createdAt: Date.now(),
   };
+}
+
+/**
+ * Fixes lines where the model's line total disagrees with its own qty × unit price − discount
+ * (the classic misread: "=1 190,00" read as 190). A line is only changed when the fix brings
+ * the receipt closer to the printed total, so genuine rounding or odd discounts stay as read.
+ */
+export function repairScan(scan: ScanResult): { scan: ScanResult; fixed: number } {
+  const items = scan.items.map((i) => ({ ...i }));
+  let fixed = 0;
+  const candidates = items
+    .map((i, idx) => {
+      if (i.unitPrice == null || i.unitPrice <= 0) return null;
+      // Shops in Kazakhstan round each line to whole tenge (1,102 kg × 990 = 1 091).
+      const gross = scan.currency === "KZT" ? Math.round(i.qty * i.unitPrice) : round2(i.qty * i.unitPrice);
+      const expected = round2(gross - (i.discount ?? 0));
+      return Math.abs(expected - i.price) >= 1 ? { idx, expected } : null;
+    })
+    .filter((c): c is { idx: number; expected: number } => c != null);
+
+  for (const c of candidates) {
+    if (scan.total == null) continue;
+    const before = Math.abs(scan.total - itemsTotal(items));
+    const old = items[c.idx].price;
+    items[c.idx].price = c.expected;
+    if (Math.abs(scan.total - itemsTotal(items)) < before) fixed++;
+    else items[c.idx].price = old;
+  }
+  return { scan: { ...scan, items }, fixed };
+}
+
+/** How far the items are from the printed total (0 when unknown). */
+export function scanGap(scan: ScanResult) {
+  return scan.total == null ? 0 : Math.abs(round2(scan.total - itemsTotal(scan.items)));
 }

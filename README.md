@@ -35,7 +35,9 @@ photo ─► canvas resize (2000px JPEG) ──POST──►  1. validate type/s
                                                  3. strip <think>, extract JSON   ◄────  (qwen3.8-27b)
                                                  4. Zod schema: coerce "1 290,00" → 1290,
                                                     "29.11.2026" → 2026-11-29, unknown category → other
-review screen ◄── apply learned rules ◄─ JSON ◄─ 5. return { store, date, items[], total }
+                                                 5. fix lines where qty × price ≠ line total;
+                                                    still ≠ printed total? re-read once ──►
+review screen ◄── apply learned rules ◄─ JSON ◄─ 6. return { store, date, items[], total }
   │  reconcile items vs printed total
   ▼
 localStorage ─► stats (by category / day / month / store) ─► SVG charts
@@ -64,7 +66,10 @@ Key files:
 ### Design decisions
 
 - **Per-item categories, not per-receipt.** A Magnum receipt is groceries *and* household *and* snacks. Categorising each line is what makes the breakdown useful, and it's where an LLM beats rule-based apps.
-- **Never trust the model's numbers blindly.** The schema coerces every format the model might return, and the app re-adds the lines and compares them with the printed total. A mismatch is shown to the user instead of silently saved.
+- **Never trust the model's numbers blindly.** Vision models misread receipt numbers in a typical way: `=1 190,00` (space as thousands separator) comes back as `190`. So the model also returns each line's quantity, unit price and discount, and the server runs three checks:
+  1. **Arithmetic repair**: a line whose total disagrees with `qty × unit price − discount` is corrected, but only if that brings the receipt closer to the printed total.
+  2. **Re-read pass**: if the items still don't add up to the printed `ИТОГО`, the model is shown its own reading and the gap and asked to re-read the image once. The reading closer to the total wins.
+  3. **User check**: any remaining mismatch is shown on the review screen instead of being silently saved.
 - **The user's corrections beat the model.** Corrections are stored as rules keyed on a normalised item name (lowercase, no sizes/units/digits, `ё → е`), so `Молоко 2,5% 1л` and `МОЛОКО 3,2% 0,9Л` share one rule. Cheap, transparent, and no extra AI calls.
 - **Free by default and resilient to model churn.** Groq retires models regularly. If the configured model is gone, the server asks Groq which models the key can use and switches to the next vision model on the list.
 - **Image prep on the client.** Downscaling in a canvas keeps uploads ~0.5 MB (Vercel's limit is 4.5 MB), speeds up the model and saves free-tier tokens. Only a 480 px thumbnail is stored; if `localStorage` fills up, older thumbnails are dropped first.

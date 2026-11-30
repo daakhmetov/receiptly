@@ -12,6 +12,14 @@ import { Icon, icons, Sheet } from "./ui";
 
 export type ScanOutcome = { receipt: Receipt; note?: string; model?: string };
 
+/** "qwen/qwen3.8-27b · re-read once · 2 lines fixed by arithmetic" */
+function describe(r: { model: string; passes?: number; fixed?: number }) {
+  const parts = [r.model];
+  if (r.passes && r.passes > 1) parts.push("re-read once to match the total");
+  if (r.fixed) parts.push(`${r.fixed} ${r.fixed === 1 ? "line" : "lines"} fixed by arithmetic`);
+  return parts.join(" · ");
+}
+
 const STEPS = ["Reading the receipt…", "Finding items and prices…", "Translating and sorting into categories…", "Checking the total…"];
 
 type Stage = { kind: "pick" } | { kind: "reading"; preview: string } | { kind: "error"; preview?: string; message: string };
@@ -57,7 +65,7 @@ export function ScanSheet({
     onClose();
   };
 
-  async function callApi(upload: string): Promise<{ scan: ScanResult; model: string }> {
+  async function callApi(upload: string): Promise<{ scan: ScanResult; model: string; passes?: number; fixed?: number }> {
     const res = await fetch("/api/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -73,9 +81,9 @@ export function ScanSheet({
     try {
       const { upload, thumb } = await prepareReceiptImage(file);
       setStage({ kind: "reading", preview: thumb });
-      const { scan, model } = await callApi(upload);
+      const res = await callApi(upload);
       if (id !== run.current) return;
-      onScanned({ receipt: receiptFromScan(scan, { rules, fallbackDate: today(), source: "scan", thumb }), model });
+      onScanned({ receipt: receiptFromScan(res.scan, { rules, fallbackDate: today(), source: "scan", thumb }), model: describe(res) });
     } catch (e) {
       if (id !== run.current) return;
       setStage((s) => ({
@@ -97,8 +105,8 @@ export function ScanSheet({
       const prepared = await prepareReceiptImage(blob);
       thumb = prepared.thumb;
       if (!ai) throw new Error("demo");
-      const { scan, model } = await callApi(prepared.upload);
-      outcome = { receipt: receiptFromScan(scan, { rules, fallbackDate: today(), source: "sample", thumb }), model };
+      const res = await callApi(prepared.upload);
+      outcome = { receipt: receiptFromScan(res.scan, { rules, fallbackDate: today(), source: "sample", thumb }), model: describe(res) };
     } catch (e) {
       // No key on this deployment (or the free quota is busy): show the known-good reading.
       const reason = e instanceof Error && e.message !== "demo" ? ` (AI unavailable: ${e.message})` : "";

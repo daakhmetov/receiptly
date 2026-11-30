@@ -167,7 +167,7 @@ export function ReceiptEditor({
           </button>
         </section>
 
-        {model && <p className="text-center text-xs text-zinc-600">Read by {model} on Groq</p>}
+        {model && <p className="text-center text-xs text-zinc-600">Read on Groq by {model}</p>}
       </main>
 
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-900 bg-zinc-950/90 px-4 pt-3 backdrop-blur pb-safe">

@@ -1,4 +1,5 @@
-import { SCAN_PROMPT, parseScan, type ScanResult } from "./scan.ts";
+import { SCAN_PROMPT, parseScan, recheckPrompt, type ScanResult } from "./scan.ts";
+import { itemsTotal, repairScan, scanGap } from "./receipt.ts";
 
 /**
  * Reads a receipt photo with an open-weight vision model on Groq (free tier,
@@ -37,7 +38,7 @@ async function availableVisionModel(exclude: string): Promise<string | null> {
   return VISION_MODELS.find((id) => id !== exclude && ids.has(id)) ?? null;
 }
 
-function request(model: string, image: string, jsonMode: boolean) {
+function request(model: string, image: string, jsonMode: boolean, prompt = SCAN_PROMPT) {
   return fetch(`${API}/chat/completions`, {
     method: "POST",
     headers: headers(),
@@ -50,7 +51,7 @@ function request(model: string, image: string, jsonMode: boolean) {
         {
           role: "user",
           content: [
-            { type: "text", text: SCAN_PROMPT },
+            { type: "text", text: prompt },
             { type: "image_url", image_url: { url: image } },
           ],
         },
@@ -76,12 +77,12 @@ export function extractJson(content: string): unknown {
   }
 }
 
-export async function scanReceipt(image: string): Promise<{ scan: ScanResult; model: string }> {
+async function readOnce(image: string, prompt: string): Promise<{ scan: ScanResult; model: string }> {
   if (!process.env.GROQ_API_KEY) throw new ScanError("GROQ_API_KEY is not set on the server.", 503);
 
   let model = resolvedModel ?? process.env.GROQ_VISION_MODEL ?? VISION_MODELS[0];
   let jsonMode = true;
-  let res = await request(model, image, jsonMode);
+  let res = await request(model, image, jsonMode, prompt);
 
   for (let attempt = 0; attempt < 2 && (res.status === 400 || res.status === 404); attempt++) {
     const body = await res.clone().text();
@@ -94,7 +95,7 @@ export async function scanReceipt(image: string): Promise<{ scan: ScanResult; mo
       // JSON mode occasionally rejects a long reply; retry once in plain mode and parse it ourselves.
       jsonMode = false;
     } else break;
-    res = await request(model, image, jsonMode);
+    res = await request(model, image, jsonMode, prompt);
   }
 
   if (res.status === 401) throw new ScanError("The server's GROQ_API_KEY is invalid.", 500);
@@ -110,4 +111,28 @@ export async function scanReceipt(image: string): Promise<{ scan: ScanResult; mo
   const scan = parseScan(extractJson(data.choices?.[0]?.message?.content ?? ""));
   if (!scan) throw new ScanError("The AI reply couldn't be read. Try again or retake the photo.", 502);
   return { scan, model };
+}
+
+/**
+ * Reads a receipt, then checks the arithmetic:
+ * 1. lines whose total disagrees with qty × unit price are repaired when that fixes the total;
+ * 2. if the items still don't add up to the printed total, the model is shown its own reading
+ *    and the gap and asked to re-read the image once. The reading closer to the total wins.
+ */
+export async function scanReceipt(image: string): Promise<{ scan: ScanResult; model: string; passes: number; fixed: number }> {
+  const first = await readOnce(image, SCAN_PROMPT);
+  let best = repairScan(first.scan);
+  let passes = 1;
+  if (best.scan.isReceipt && scanGap(best.scan) >= 1 && best.scan.items.length > 0) {
+    try {
+      const second = await readOnce(image, recheckPrompt(best.scan, itemsTotal(best.scan.items)));
+      passes = 2;
+      const repaired = repairScan(second.scan);
+      if (repaired.scan.isReceipt && repaired.scan.items.length > 0 && scanGap(repaired.scan) < scanGap(best.scan)) best = repaired;
+    } catch (e) {
+      // The first reading is still usable; the UI will flag the mismatch.
+      console.warn("Re-check pass failed", e);
+    }
+  }
+  return { scan: best.scan, model: first.model, passes, fixed: best.fixed };
 }

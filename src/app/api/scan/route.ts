@@ -50,14 +50,14 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { scan, model } = await scanReceipt(image);
+    const { scan, model, passes, fixed } = await scanReceipt(image);
     if (!scan.isReceipt || scan.items.length === 0) {
       return Response.json(
         { error: "That doesn't look like a receipt, or no items could be read. Try a sharper, well-lit photo." },
         { status: 422 },
       );
     }
-    return Response.json({ scan, model });
+    return Response.json({ scan, model, passes, fixed });
   } catch (err) {
     if (err instanceof ScanError) return Response.json({ error: err.message }, { status: err.status });
     console.error(err);
